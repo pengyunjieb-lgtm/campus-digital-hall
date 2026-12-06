@@ -1,0 +1,45 @@
+name: Deploy Campus Digital Hall to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install open-source bundles and stage static site
+        run: |
+          npm install --no-audit --no-fund
+          mkdir -p dist/vendor
+          cp index.html styles.css app.js README.md dist/
+          touch dist/.nojekyll
+          cp node_modules/jszip/dist/jszip.min.js dist/vendor/jszip.min.js
+          cp node_modules/docx-preview/dist/docx-preview.min.js dist/vendor/docx-preview.min.js
+          cp node_modules/html2canvas/dist/html2canvas.min.js dist/vendor/html2canvas.min.js
+          cp node_modules/jspdf/dist/jspdf.umd.min.js dist/vendor/jspdf.umd.min.js
+          cp node_modules/pdf-lib/dist/pdf-lib.min.js dist/vendor/pdf-lib.min.js
+          cp node_modules/lamejs/lame.min.js dist/vendor/lame.min.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
