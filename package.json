@@ -1,0 +1,13 @@
+{
+  "name": "campus-digital-hall",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "docx-preview": "^0.4.1",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "lamejs": "^1.2.1",
+    "pdf-lib": "^1.17.1"
+  }
+}
