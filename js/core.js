@@ -12,6 +12,7 @@
 
   const TOOLS = [
     // 1. 文档与 PDF 急救
+    { id: 'pdf2docx',      cat: 'doc',   icon: '📄', name: 'PDF 转 Word',       lib: 'PDF.js + JSZip',       desc: 'PDF 秒转真实可编辑 .docx，支持论文段落重组与扫描件原样版式', kw: 'pdf 转word 转为word 转成word docx 文献 论文 报告' },
     { id: 'docx2pdf',      cat: 'doc',   icon: '📝', name: 'Word 转 PDF',       lib: 'docx-preview + jsPDF', desc: '.docx 保留段落表格图片，本地直出真实 PDF', kw: 'word docx 转pdf 作业 论文' },
     { id: 'md2pdf',        cat: 'doc',   icon: '📑', name: 'Markdown 转 PDF',   lib: 'marked + jsPDF',       desc: 'Markdown 实时排版预览，导出高清 PDF 或 HTML', kw: 'markdown md 排版 论文 大纲 转pdf' },
     { id: 'pdf_merge',     cat: 'doc',   icon: '📚', name: 'PDF 合并与调序',    lib: 'pdf-lib',              desc: '多份 PDF 自由上移下移顺序，一键拼成单份文档', kw: 'pdf 合并 拼接 封面 顺序 申报书' },
@@ -69,6 +70,9 @@
   ];
 
   const TOOL_ALIASES = {
+    pdf2word: 'pdf2docx',
+    pdf2doc: 'pdf2docx',
+    toword: 'pdf2docx',
     pdf: 'pdf_merge',
     merge: 'pdf_merge',
     split: 'pdf_split',

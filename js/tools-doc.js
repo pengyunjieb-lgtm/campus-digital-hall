@@ -833,4 +833,391 @@
     });
     return () => { if (outUrl) URL.revokeObjectURL(outUrl); };
   });
+
+  // 9. PDF -> Word (.docx) (Editable Text Reconstruction + High-Fidelity Layout Dual Mode)
+  C.registerTool('pdf2docx', (stage) => {
+    let selectedFile = null;
+    let outBlob = null;
+    let outName = '';
+    let lastPlainText = '';
+
+    stage.innerHTML = `
+      <div class="dropzone compact" id="p2w_dz">
+        <input type="file" id="p2w_in" accept=".pdf,application/pdf" hidden />
+        <div class="dz-icon">📄</div>
+        <div class="dz-title">拖入或选择要转 Word (.docx) 的 PDF 文件</div>
+        <div class="dz-hint">浏览器本地秒转真实 .docx（文献综述、论文、通知 1~3 秒出结果，文件不上传服务器）</div>
+        <button type="button" class="primary-btn" id="p2w_pick">选择 PDF 文件</button>
+      </div>
+      <div class="card" id="p2w_card" hidden>
+        <div class="file-meta">
+          <span class="file-badge">PDF</span>
+          <div class="file-info"><div class="file-name" id="p2w_name"></div><div class="file-size" id="p2w_size"></div></div>
+          <button type="button" class="ghost-btn" id="p2w_clear">重选</button>
+        </div>
+        <div class="grid-2">
+          <label class="field"><span>转换模式</span>
+            <select id="p2w_mode">
+              <option value="text" selected>可编辑文字排版（论文/综述/文档推荐）</option>
+              <option value="image">高保真原样版式（扫描件/复杂表格公式适用）</option>
+            </select>
+          </label>
+          <label class="field"><span>分页处理</span>
+            <select id="p2w_pb">
+              <option value="none" selected>智能连贯排版（减少多余断页）</option>
+              <option value="page">保留原 PDF 每页分页符</option>
+            </select>
+          </label>
+        </div>
+        <div class="btn-row"><button type="button" class="primary-btn full" id="p2w_run">立即转为 Word (.docx)</button></div>
+      </div>
+      <div class="status-bar" id="p2w_st" hidden></div>
+      <div class="card" id="p2w_res" hidden>
+        <div class="result-head"><span class="ok-badge">✓ Word 文档已生成</span><span class="file-size" id="p2w_meta"></span></div>
+        <div class="preview-box" id="p2w_pv" style="white-space:pre-wrap;font-size:12.5px;line-height:1.65;"></div>
+        <div class="btn-row">
+          <button type="button" class="primary-btn full" id="p2w_dl">下载 Word (.docx)</button>
+          <button type="button" class="secondary-btn" id="p2w_copy" hidden>复制纯文本</button>
+        </div>
+      </div>
+    `;
+
+    const el = (id) => stage.querySelector('#' + id);
+
+    function xmlEsc(s) {
+      return String(s == null ? '' : s)
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFE\uFFFF]/g, '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    }
+
+    function isCjk(ch) {
+      return /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/.test(ch || '');
+    }
+
+    function joinLineTokens(items) {
+      let out = '';
+      let prevRight = null;
+      let prevLast = '';
+      for (const it of items) {
+        const s = it.str;
+        if (!s) continue;
+        if (prevRight !== null && out.length > 0) {
+          const gap = it.x - prevRight;
+          const curFirst = s[0];
+          const bothCjk = isCjk(prevLast) && isCjk(curFirst);
+          const needSpace = bothCjk ? gap > it.h * 0.85 : gap > it.h * 0.22;
+          if (needSpace && !out.endsWith(' ') && !s.startsWith(' ')) out += ' ';
+        }
+        out += s;
+        prevRight = it.x + (it.w || it.h * s.length * 0.5);
+        prevLast = s[s.length - 1] || prevLast;
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    }
+
+    function extractPageLines(tc) {
+      const raw = [];
+      for (const it of (tc.items || [])) {
+        if (!it || typeof it.str !== 'string') continue;
+        const t = it.str.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+        if (!t.trim()) continue;
+        const tr = it.transform || [11, 0, 0, 11, 0, 0];
+        const h = Math.max(6, Math.hypot(tr[2], tr[3]) || Math.abs(tr[0]) || 11);
+        raw.push({ str: t, x: tr[4] || 0, y: tr[5] || 0, w: it.width || 0, h });
+      }
+      if (!raw.length) return [];
+      raw.sort((a, b) => (b.y - a.y) || (a.x - b.x));
+      const lines = [];
+      for (const it of raw) {
+        let line = null;
+        for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--) {
+          if (Math.abs(lines[i].y - it.y) <= Math.max(3, Math.min(lines[i].h, it.h) * 0.48)) {
+            line = lines[i];
+            break;
+          }
+        }
+        if (!line) {
+          lines.push({ y: it.y, h: it.h, items: [it] });
+        } else {
+          line.items.push(it);
+          line.h = Math.max(line.h, it.h);
+        }
+      }
+      return lines.map((ln) => {
+        ln.items.sort((a, b) => a.x - b.x);
+        const text = joinLineTokens(ln.items);
+        const minX = ln.items[0].x;
+        const last = ln.items[ln.items.length - 1];
+        const maxX = last.x + (last.w || last.h * last.str.length * 0.5);
+        return { y: ln.y, h: ln.h, minX, maxX, width: Math.max(0, maxX - minX), text };
+      }).filter((ln) => ln.text.length > 0);
+    }
+
+    function buildParagraphs(pagesLines, keepPageBreaks) {
+      const allH = [];
+      for (const ls of pagesLines) {
+        for (const ln of ls) {
+          if (ln.text.length >= 6) allH.push(ln.h);
+        }
+      }
+      allH.sort((a, b) => a - b);
+      const medH = allH.length ? allH[Math.floor(allH.length * 0.5)] : 11;
+      const headingRe = /^([一二三四五六七八九十]+[、.]|（[一二三四五六七八九十0-9]+）|\([0-9]+\)|[0-9]+(\.[0-9]+){0,3}[\s、.]|[•●■▪\-]\s|第[一二三四五六七八九十0-9]+[章节条]|摘\s*要|关键词|Abstract|Keywords|参考文献|引\s*言|结\s*论)/i;
+      const blocks = [];
+
+      pagesLines.forEach((lines, pageIdx) => {
+        if (keepPageBreaks && pageIdx > 0 && blocks.length > 0) {
+          blocks.push({ type: 'pageBreak' });
+        }
+        if (!lines.length) return;
+        const xs = lines.filter((l) => l.text.length >= 12).map((l) => l.minX).sort((a, b) => a - b);
+        const bodyLeft = xs.length ? xs[Math.floor(xs.length * 0.25)] : lines[0].minX;
+        const maxW = Math.max(...lines.map((l) => l.width), 120);
+
+        let cur = null;
+        let prevLn = null;
+        for (const ln of lines) {
+          const isH1 = ln.h >= medH * 1.38 && ln.text.length <= 55;
+          const isH2 = !isH1 && ln.h >= medH * 1.18 && ln.text.length <= 65;
+          const level = isH1 ? 'Heading1' : (isH2 ? 'Heading2' : 'Normal');
+
+          let startNew = !cur || level !== 'Normal' || cur.style !== 'Normal';
+          if (!startNew && prevLn) {
+            const vGap = prevLn.y - ln.y;
+            const indented = (ln.minX - bodyLeft) > medH * 1.15;
+            const prevShortEnd = /[。！？；.!?:：”"）)]$/.test(prevLn.text) && prevLn.width < maxW * 0.84;
+            if (vGap > Math.max(prevLn.h, ln.h) * 1.65 || indented || prevShortEnd || headingRe.test(ln.text)) {
+              startNew = true;
+            }
+          }
+
+          if (startNew) {
+            cur = { type: 'p', style: level, text: ln.text };
+            blocks.push(cur);
+          } else {
+            const pText = cur.text;
+            const lastCh = pText[pText.length - 1] || '';
+            const nextCh = ln.text[0] || '';
+            if (lastCh === '-' && /[a-zA-Z]/.test(nextCh)) {
+              cur.text = pText.slice(0, -1) + ln.text;
+            } else if (!isCjk(lastCh) && !isCjk(nextCh) && /[a-zA-Z0-9,;)]/.test(lastCh)) {
+              cur.text = pText + ' ' + ln.text;
+            } else {
+              cur.text = pText + ln.text;
+            }
+          }
+          prevLn = ln;
+        }
+      });
+      return blocks;
+    }
+
+    async function buildTextDocx(blocks) {
+      const zip = new global.JSZip();
+      const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`;
+      const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+      const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+      const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault><w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="宋体" w:cs="Calibri"/>
+      <w:sz w:val="21"/><w:szCs w:val="21"/>
+    </w:rPr></w:rPrDefault>
+    <w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr>
+    <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="宋体"/><w:sz w:val="21"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:before="240" w:after="140"/><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:before="180" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr>
+    <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="黑体"/><w:b/><w:sz w:val="26"/></w:rPr>
+  </w:style>
+</w:styles>`;
+
+      const bodyParts = blocks.map((b) => {
+        if (b.type === 'pageBreak') {
+          return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        }
+        const styleTag = b.style && b.style !== 'Normal' ? `<w:pPr><w:pStyle w:val="${b.style}"/></w:pPr>` : '';
+        return `<w:p>${styleTag}<w:r><w:t xml:space="preserve">${xmlEsc(b.text)}</w:t></w:r></w:p>`;
+      }).join('\n');
+
+      const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${bodyParts || '<w:p><w:r><w:t></w:t></w:r></w:p>'}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
+  </w:body>
+</w:document>`;
+
+      zip.file('[Content_Types].xml', contentTypes);
+      zip.file('_rels/.rels', rootRels);
+      zip.file('word/_rels/document.xml.rels', docRels);
+      zip.file('word/styles.xml', stylesXml);
+      zip.file('word/document.xml', docXml);
+      return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    }
+
+    async function buildImageDocx(pageImgs) {
+      const zip = new global.JSZip();
+      const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="jpeg" ContentType="image/jpeg"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+      const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+      const rels = [];
+      const paras = [];
+      const maxCx = 6640000; // ~18.44cm inside 0.5in margins on A4
+      const maxCy = 9600000; // ~26.67cm
+
+      pageImgs.forEach((img, i) => {
+        const id = i + 1;
+        const rId = 'rIdImg' + id;
+        const fname = `media/page_${id}.jpeg`;
+        zip.file('word/' + fname, img.bytes);
+        rels.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${fname}"/>`);
+        const ratio = Math.min(maxCx / img.w, maxCy / img.h);
+        const cx = Math.round(img.w * ratio);
+        const cy = Math.round(img.h * ratio);
+        const pBreak = i > 0 ? '<w:pPr><w:pageBreakBefore/><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>' : '<w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>';
+        paras.push(`<w:p>${pBreak}<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Page ${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="page_${id}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`);
+      });
+
+      const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${rels.join('\n  ')}
+</Relationships>`;
+      const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    ${paras.join('\n    ')}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr>
+  </w:body>
+</w:document>`;
+
+      zip.file('[Content_Types].xml', contentTypes);
+      zip.file('_rels/.rels', rootRels);
+      zip.file('word/_rels/document.xml.rels', docRels);
+      zip.file('word/document.xml', docXml);
+      return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    }
+
+    C.wireDropzone(el('p2w_dz'), el('p2w_in'), el('p2w_pick'), (fs) => {
+      const f = fs[0]; if (!f || !f.name.toLowerCase().endsWith('.pdf')) return;
+      selectedFile = f;
+      el('p2w_name').textContent = f.name;
+      el('p2w_size').textContent = C.formatBytes(f.size);
+      el('p2w_dz').hidden = true; el('p2w_card').hidden = false; el('p2w_res').hidden = true;
+      C.setStatus(el('p2w_st'), '');
+    });
+
+    el('p2w_clear').addEventListener('click', () => {
+      selectedFile = null; outBlob = null; lastPlainText = '';
+      el('p2w_dz').hidden = false; el('p2w_card').hidden = true; el('p2w_res').hidden = true;
+      C.setStatus(el('p2w_st'), '');
+    });
+
+    el('p2w_run').addEventListener('click', async () => {
+      if (!selectedFile) return;
+      el('p2w_run').disabled = true;
+      el('p2w_res').hidden = true;
+      C.setStatus(el('p2w_st'), '正在加载本地解析引擎并读取 PDF…');
+      try {
+        await C.ensureLibs(['pdfjs', 'jszip']);
+        const pdf = await global.pdfjsLib.getDocument({ data: new Uint8Array(await selectedFile.arrayBuffer()) }).promise;
+        const mode = el('p2w_mode').value;
+        const keepPb = el('p2w_pb').value === 'page';
+
+        if (mode === 'text') {
+          const pagesLines = [];
+          for (let p = 1; p <= pdf.numPages; p++) {
+            C.setStatus(el('p2w_st'), `正在解析文字与段落排版（第 ${p} / ${pdf.numPages} 页）…`);
+            const page = await pdf.getPage(p);
+            const tc = await page.getTextContent();
+            pagesLines.push(extractPageLines(tc));
+          }
+          const blocks = buildParagraphs(pagesLines, keepPb);
+          const textBlocks = blocks.filter((b) => b.type === 'p');
+          lastPlainText = textBlocks.map((b) => b.text).join('\n\n');
+          const totalChars = lastPlainText.replace(/\s+/g, '').length;
+          C.setStatus(el('p2w_st'), '正在本地封装标准 Word (.docx) 文件…');
+          outBlob = await buildTextDocx(blocks);
+          outName = C.stripExt(selectedFile.name) + '.docx';
+          el('p2w_meta').textContent = `共 ${pdf.numPages} 页 · ${textBlocks.length} 段 · ${totalChars} 字 · ${C.formatBytes(outBlob.size)}`;
+          el('p2w_pv').textContent = lastPlainText.slice(0, 1200) + (lastPlainText.length > 1200 ? '\n\n……（预览已截断，下载 .docx 查看全部内容）' : '');
+          el('p2w_copy').hidden = false;
+          el('p2w_res').hidden = false;
+          if (totalChars / Math.max(1, pdf.numPages) < 25) {
+            C.setStatus(el('p2w_st'), '提示：该 PDF 提取到的文字极少，疑似扫描图片型 PDF；建议切换上方「高保真原样版式」模式重新生成！', 'warn');
+          } else {
+            C.setStatus(el('p2w_st'), '');
+          }
+        } else {
+          const imgs = [];
+          for (let p = 1; p <= pdf.numPages; p++) {
+            C.setStatus(el('p2w_st'), `正在高清渲染原样页面（第 ${p} / ${pdf.numPages} 页）…`);
+            const page = await pdf.getPage(p);
+            const vp = page.getViewport({ scale: 1.8 });
+            const c = document.createElement('canvas');
+            c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.88));
+            imgs.push({ w: c.width, h: c.height, bytes: new Uint8Array(await blob.arrayBuffer()), url: URL.createObjectURL(blob) });
+          }
+          C.setStatus(el('p2w_st'), '正在本地封装高保真 Word (.docx) 文件…');
+          outBlob = await buildImageDocx(imgs);
+          outName = C.stripExt(selectedFile.name) + '_高保真版式.docx';
+          lastPlainText = '';
+          el('p2w_meta').textContent = `共 ${pdf.numPages} 页高保真版式 · ${C.formatBytes(outBlob.size)}`;
+          el('p2w_pv').innerHTML = `<div style="margin-bottom:6px;color:var(--muted);">首页预览（共 ${imgs.length} 页已原样嵌入 Word）：</div><img src="${imgs[0].url}" alt="首页预览" style="max-height:260px;border:1px solid var(--border);border-radius:8px;" />`;
+          el('p2w_copy').hidden = true;
+          el('p2w_res').hidden = false;
+          C.setStatus(el('p2w_st'), '');
+        }
+      } catch (e) {
+        C.setStatus(el('p2w_st'), '转换失败：' + (e.message || e), 'error');
+      } finally {
+        el('p2w_run').disabled = false;
+      }
+    });
+
+    el('p2w_dl').addEventListener('click', () => { if (outBlob) C.triggerDownload(outBlob, outName); });
+    el('p2w_copy').addEventListener('click', () => { if (lastPlainText) C.copyText(lastPlainText); });
+  });
 })(window);
