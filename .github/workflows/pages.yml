@@ -28,8 +28,9 @@ jobs:
       - name: Install open-source bundles and stage static site
         run: |
           npm install --no-audit --no-fund
-          mkdir -p dist/vendor
-          cp index.html styles.css app.js README.md dist/
+          mkdir -p dist/js dist/vendor/fonts
+          cp index.html styles.css README.md dist/
+          cp js/*.js dist/js/
           touch dist/.nojekyll
           cp node_modules/jszip/dist/jszip.min.js dist/vendor/jszip.min.js
           cp node_modules/docx-preview/dist/docx-preview.min.js dist/vendor/docx-preview.min.js
@@ -37,6 +38,19 @@ jobs:
           cp node_modules/jspdf/dist/jspdf.umd.min.js dist/vendor/jspdf.umd.min.js
           cp node_modules/pdf-lib/dist/pdf-lib.min.js dist/vendor/pdf-lib.min.js
           cp node_modules/lamejs/lame.min.js dist/vendor/lame.min.js
+          cp node_modules/marked/lib/marked.umd.js dist/vendor/marked.min.js
+          cp node_modules/pdfjs-dist/legacy/build/pdf.min.js dist/vendor/pdf.min.js
+          cp node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js dist/vendor/pdf.worker.min.js
+          cp node_modules/xlsx/dist/xlsx.full.min.js dist/vendor/xlsx.full.min.js
+          cp node_modules/chart.js/dist/chart.umd.min.js dist/vendor/chart.umd.min.js
+          cp node_modules/qrcode-generator/dist/qrcode.js dist/vendor/qrcode.js
+          cp node_modules/qrcode-generator/dist/qrcode_UTF8.js dist/vendor/qrcode_UTF8.js
+          cp node_modules/katex/dist/katex.min.js dist/vendor/katex.min.js
+          cp node_modules/katex/dist/katex.min.css dist/vendor/katex.min.css
+          cp node_modules/katex/dist/fonts/*.woff2 dist/vendor/fonts/
+          cp node_modules/diff/dist/diff.min.js dist/vendor/diff.min.js
+          cp node_modules/mermaid/dist/mermaid.min.js dist/vendor/mermaid.min.js
+          node -e "const fs=require('fs');const src=fs.readFileSync('node_modules/gifenc/dist/gifenc.js','utf8');fs.writeFileSync('dist/vendor/gifenc.umd.js','(function(global){var exports={};var module={exports:exports};\n'+src+'\nglobal.gifenc=exports;})(typeof window!==\'undefined\'?window:globalThis);\n');"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
