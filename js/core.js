@@ -234,6 +234,26 @@
     }
   }
 
+  let pendingFiles = null;
+  let pendingAutoRun = false;
+  let pendingSubMode = '';
+
+  const AUTO_RUN_BTNS = {
+    pdf2docx: 'p2w_run',
+    docx2pdf: 'd_run',
+    pdf_compress: 'pc_run',
+    pdf2img: 'p2i_run',
+    img2pdf: 'ip_run',
+    pdf_merge: 'pm_run'
+  };
+
+  function consumePendingFiles() {
+    if (!pendingFiles || !pendingFiles.length) return null;
+    const out = pendingFiles;
+    pendingFiles = null;
+    return out;
+  }
+
   function wireDropzone(dropzoneEl, inputEl, pickBtnEl, onFiles) {
     if (pickBtnEl) {
       pickBtnEl.addEventListener('click', (e) => { e.stopPropagation(); inputEl.click(); });
@@ -254,6 +274,35 @@
         inputEl.value = '';
       }
     });
+
+    // Zero-re-drag auto handoff from Homepage Universal File Intake
+    if (pendingFiles && pendingFiles.length) {
+      // If img_stitch was opened specifically for 9-grid, let gr_dz consume instead of st_dz
+      if (pendingSubMode === 'grid' && dropzoneEl.id === 'st_dz') return;
+      const subModeAtMount = pendingSubMode;
+      const handoff = pendingFiles;
+      const shouldRun = pendingAutoRun;
+      const toolAtMount = activeToolId;
+      pendingFiles = null;
+      pendingAutoRun = false;
+      pendingSubMode = '';
+      setTimeout(async () => {
+        try {
+          if (subModeAtMount === 'grid') {
+            const gTab = document.querySelector('[data-sm="grid"]');
+            if (gTab) gTab.click();
+          }
+          await onFiles(handoff);
+          if (shouldRun && toolAtMount === activeToolId) {
+            const btnId = AUTO_RUN_BTNS[toolAtMount];
+            const btn = btnId ? document.getElementById(btnId) : null;
+            if (btn && !btn.disabled && btn.offsetParent !== null) {
+              setTimeout(() => btn.click(), 120);
+            }
+          }
+        } catch (e) {}
+      }, 30);
+    }
   }
 
   function loadImageFromFile(file) {
@@ -347,11 +396,15 @@
   function showCatalog(catId) {
     if (typeof activeCleanup === 'function') { try { activeCleanup(); } catch (e) {} activeCleanup = null; }
     activeToolId = null;
+    pendingFiles = null;
+    pendingAutoRun = false;
+    pendingSubMode = '';
     if (catId) activeCat = catId;
     const catObj = CATEGORIES.find((c) => c.id === activeCat);
     $('headerTitle').textContent = catObj ? (catObj.icon + ' ' + catObj.name) : '校园数字生活大厅 · 开源工具箱';
-    $('headerSub').textContent = catObj ? catObj.sub : '6 大场景 · 26 项开源工具 · 浏览器本地执行不上传云端';
+    $('headerSub').textContent = catObj ? catObj.sub : ('6 大场景 · ' + TOOLS.length + ' 项开源工具 · 桌面拖入一步直出 · 纯本地不上传云端');
     $('backHallBtn').hidden = true;
+    if ($('heroIntake')) $('heroIntake').hidden = false;
     $('navStrip').hidden = false;
     $('catalogView').hidden = false;
     $('workspaceView').hidden = true;
@@ -370,6 +423,9 @@
     if (typeof activeCleanup === 'function') { try { activeCleanup(); } catch (e) {} activeCleanup = null; }
     activeToolId = meta.id;
     activeCat = meta.cat;
+    pendingFiles = (opts && opts.files && opts.files.length) ? Array.from(opts.files) : null;
+    pendingAutoRun = !!(opts && opts.autoRun);
+    pendingSubMode = (opts && opts.subMode) || '';
 
     const catObj = CATEGORIES.find((c) => c.id === meta.cat);
     $('headerTitle').textContent = meta.icon + ' ' + meta.name;
@@ -377,6 +433,7 @@
     $('backHallBtn').hidden = false;
     $('toggleCatalogBtn').hidden = false;
     $('toggleCatalogBtn').textContent = '全部工具';
+    if ($('heroIntake')) $('heroIntake').hidden = true;
     $('navStrip').hidden = !!(opts && opts.focused);
     $('catalogView').hidden = true;
     $('workspaceView').hidden = false;
@@ -438,19 +495,237 @@
     $('backHallBtn').addEventListener('click', () => showCatalog(activeCat));
     $('toggleCatalogBtn').addEventListener('click', () => showCatalog('all'));
 
-    $('toolSearchInput').addEventListener('input', (e) => {
-      searchQuery = e.target.value || '';
-      if (activeToolId) {
-        activeCat = 'all';
-        showCatalog('all');
-      } else {
-        if (searchQuery.trim() && activeCat !== 'all') {
+    // ---- Homepage Universal File Intake + Command Super-Bar ----
+    let heroFiles = [];
+
+    function classifyHeroFiles(files) {
+      const exts = files.map((f) => ((f.name || '').split('.').pop() || '').toLowerCase());
+      const types = files.map((f) => (f.type || '').toLowerCase());
+      const allPdf = exts.every((e) => e === 'pdf');
+      const allDocx = exts.every((e) => e === 'docx');
+      const allMd = exts.every((e) => ['md', 'markdown', 'txt'].includes(e));
+      const allImg = exts.every((e, i) => ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'].includes(e) || types[i].startsWith('image/'));
+      const allSheet = exts.every((e) => ['xlsx', 'xls', 'csv', 'tsv', 'json'].includes(e));
+      const allAudio = exts.every((e, i) => ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'].includes(e) || types[i].startsWith('audio/'));
+      const allVideo = exts.every((e, i) => ['mp4', 'webm', 'mov', 'mkv'].includes(e) || types[i].startsWith('video/'));
+      if (allPdf) return 'pdf';
+      if (allDocx) return 'docx';
+      if (allMd) return 'md';
+      if (allImg) return 'img';
+      if (allSheet) return 'sheet';
+      if (allAudio) return 'audio';
+      if (allVideo) return 'video';
+      return 'mixed';
+    }
+
+    function getSuggestedActions(kind, count) {
+      if (kind === 'pdf') {
+        if (count > 1) {
+          return [
+            { tool: 'pdf_merge', label: `📚 合并这 ${count} 份 PDF`, primary: true, autoRun: true },
+            { tool: 'pdf2docx', label: '📄 转成 Word (.docx)', autoRun: true },
+            { tool: 'pdf_compress', label: '🗜️ 压缩 PDF 体积', autoRun: true }
+          ];
+        }
+        return [
+          { tool: 'pdf2docx', label: '📄 转成 Word (.docx)', primary: true, autoRun: true },
+          { tool: 'pdf_compress', label: '🗜️ 压缩到 5MB 以内', autoRun: true },
+          { tool: 'pdf_split', label: '✂️ 拆分提取页面', autoRun: false },
+          { tool: 'pdf2img', label: '📜 转高清长图', autoRun: true },
+          { tool: 'pdf_watermark', label: '🛡️ 加防盗水印/页码', autoRun: false },
+          { tool: 'pdf_merge', label: '📚 合并其他 PDF', autoRun: false }
+        ];
+      }
+      if (kind === 'docx') {
+        return [{ tool: 'docx2pdf', label: '📝 一键转真实 PDF', primary: true, autoRun: true }];
+      }
+      if (kind === 'md') {
+        return [
+          { tool: 'md2pdf', label: '📑 Markdown 排版转 PDF / HTML', primary: true, autoRun: false },
+          { tool: 'text_diff', label: '🔍 两版文本对比', autoRun: false }
+        ];
+      }
+      if (kind === 'img') {
+        if (count > 1) {
+          return [
+            { tool: 'img2pdf', label: `🖼️ ${count} 张图合成 PDF`, primary: true, autoRun: true },
+            { tool: 'img_stitch', label: '🧩 拼接高清长图', autoRun: false },
+            { tool: 'image', label: '🗜️ 批量压图去 EXIF', autoRun: false },
+            { tool: 'idphoto', label: '🪪 制作证件照', autoRun: false }
+          ];
+        }
+        return [
+          { tool: 'idphoto', label: '🪪 万能证件照（换底/控KB）', primary: true, autoRun: false },
+          { tool: 'image', label: '🖼️ 压体积/转格式去EXIF', autoRun: false },
+          { tool: 'img2pdf', label: '📄 合成 PDF', autoRun: true },
+          { tool: 'img_stitch', label: '🧩 朋友圈九宫格切图', subMode: 'grid', autoRun: false },
+          { tool: 'color_wcag', label: '🎨 提取海报色卡', autoRun: false }
+        ];
+      }
+      if (kind === 'sheet') {
+        return [
+          { tool: 'sheet_convert', label: '🔄 表格互转/修乱码', primary: true, autoRun: false },
+          { tool: 'roster_diff', label: '📋 班委花名册查漏', autoRun: false },
+          { tool: 'quick_chart', label: '📈 快捷画图表', autoRun: false }
+        ];
+      }
+      if (kind === 'audio') {
+        return [{ tool: 'audio', label: '🎵 转 MP3 / WAV 与按秒裁剪', primary: true, autoRun: false }];
+      }
+      if (kind === 'video') {
+        return [{ tool: 'video_tools', label: '🎞️ 提取音频 / 转 GIF / 截帧', primary: true, autoRun: false }];
+      }
+      return [
+        { tool: 'pdf2docx', label: '📄 PDF 转 Word', autoRun: false },
+        { tool: 'docx2pdf', label: '📝 Word 转 PDF', autoRun: false },
+        { tool: 'image', label: '🖼️ 图片处理', autoRun: false }
+      ];
+    }
+
+    function routeHeroIntent(text, files) {
+      const q = (text || '').trim().toLowerCase();
+      const kind = files.length ? classifyHeroFiles(files) : 'none';
+      if (q) {
+        if (/pdf转word|pdf转为word|pdf转成word|pdf2word|pdf2docx|转word|转为word|转成word|转docx|转为docx|转成docx|变成word/.test(q) && !/转pdf|转成pdf|转为pdf/.test(q)) {
+          return { tool: 'pdf2docx', autoRun: kind === 'pdf' };
+        }
+        if (/证件照|一寸|二寸|换底|蓝底|红底|白底|四六级|教资/.test(q)) return { tool: 'idphoto', autoRun: false };
+        if (/录屏|屏幕录制|录制屏幕/.test(q)) return { tool: 'screen_rec', autoRun: false };
+        if (/gif|动图|提音|提取音频|截帧|封面帧/.test(q)) return { tool: 'video_tools', autoRun: false };
+        if (/音频|mp3|wav|m4a|录音|裁剪/.test(q) && !/图|pdf/.test(q)) return { tool: 'audio', autoRun: false };
+        if (/二维码|qrcode|wifi/.test(q)) return { tool: 'qrcode', autoRun: false };
+        if (/latex|公式|katex/.test(q)) return { tool: 'latex', autoRun: false };
+        if (/mermaid|流程图|思维导图|脑图|架构图|时序图/.test(q)) return { tool: 'diagram', autoRun: false };
+        if (/参考文献|7714|国标/.test(q)) return { tool: 'citation', autoRun: false };
+        if (/番茄|白噪音|专注|雨声/.test(q)) return { tool: 'pomodoro', autoRun: false };
+        if (/aa|分账|算账|均摊|垫付/.test(q)) return { tool: 'aa_split', autoRun: false };
+        if (/diff|对比|差异/.test(q)) return { tool: 'text_diff', autoRun: false };
+        if (/转盘|抽签|吃什么|随机分组|点名/.test(q)) return { tool: 'wheel', autoRun: false };
+        if (/花名册|未交|查漏|漏交|名单/.test(q)) return { tool: 'roster_diff', autoRun: false };
+        if (/柱状图|折线图|饼图|雷达图|图表|chart/.test(q)) return { tool: 'quick_chart', autoRun: false };
+        if (/乱码|csv|json|表格互转|表格转换/.test(q)) return { tool: 'sheet_convert', autoRun: false };
+        if (/九宫格/.test(q)) return { tool: 'img_stitch', subMode: 'grid', autoRun: false };
+        if (/拼长图|长图拼接|拼图/.test(q)) return { tool: 'img_stitch', autoRun: false };
+        if (/吸色|取色|色卡|配色|对比度|wcag/.test(q)) return { tool: 'color_wcag', autoRun: false };
+        if (/markdown|md/.test(q)) return { tool: 'md2pdf', autoRun: false };
+        if (/水印|页码|防盗/.test(q)) return { tool: 'pdf_watermark', autoRun: false };
+        if ((/pdf/.test(q) || kind === 'pdf') && /转图|转png|转jpg|长图|逐页/.test(q)) return { tool: 'pdf2img', autoRun: kind === 'pdf' };
+        if ((/pdf/.test(q) || kind === 'pdf') && /压缩|减小|瘦身|5m|10m|缩小/.test(q)) return { tool: 'pdf_compress', autoRun: kind === 'pdf' };
+        if ((/pdf/.test(q) || kind === 'pdf') && /合并|拼/.test(q)) return { tool: 'pdf_merge', autoRun: kind === 'pdf' && files.length > 1 };
+        if ((/pdf/.test(q) || kind === 'pdf') && /拆分|提取|分页|页/.test(q)) return { tool: 'pdf_split', autoRun: false };
+        if ((/pdf/.test(q) || kind === 'img') && (/转pdf|合pdf|合成pdf|成pdf/.test(q)) && kind === 'img') return { tool: 'img2pdf', autoRun: true };
+        if (/docx|word|转pdf|转成pdf|转为pdf/.test(q)) return { tool: kind === 'img' ? 'img2pdf' : 'docx2pdf', autoRun: kind === 'docx' || kind === 'img' };
+        if (/压缩|exif|webp|jpg|png|图片|照片/.test(q)) return { tool: 'image', autoRun: false };
+      }
+      if (files.length) {
+        const acts = getSuggestedActions(kind, files.length);
+        if (acts.length) return { tool: acts[0].tool, subMode: acts[0].subMode || '', autoRun: !!acts[0].autoRun };
+      }
+      return null;
+    }
+
+    function launchFromHero(act) {
+      if (!act || !act.tool) return;
+      const filesToPass = heroFiles.slice();
+      openTool(act.tool, { focused: false, files: filesToPass, autoRun: !!act.autoRun, subMode: act.subMode || '' });
+    }
+
+    function renderHeroFiles() {
+      const empty = $('heroEmpty');
+      const filled = $('heroFilled');
+      if (!empty || !filled) return;
+      if (!heroFiles.length) {
+        empty.hidden = false;
+        filled.hidden = true;
+        return;
+      }
+      empty.hidden = true;
+      filled.hidden = false;
+      $('heroFileChips').innerHTML = heroFiles.slice(0, 5).map((f) =>
+        '<span class="hero-file-chip">✓ ' + escHtml(f.name) + ' · ' + formatBytes(f.size) + '</span>'
+      ).join('') + (heroFiles.length > 5 ? '<span class="hero-file-chip">+' + (heroFiles.length - 5) + ' 个文件</span>' : '');
+
+      const kind = classifyHeroFiles(heroFiles);
+      const acts = getSuggestedActions(kind, heroFiles.length);
+      $('heroActions').innerHTML = '<span class="hero-act-label">一键直达：</span>' + acts.map((a, idx) =>
+        '<button type="button" class="hero-act-btn' + (a.primary ? ' primary' : '') + '" data-hero-act="' + idx + '">' + escHtml(a.label) + '</button>'
+      ).join('');
+      $('heroActions').querySelectorAll('[data-hero-act]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          launchFromHero(acts[Number(btn.dataset.heroAct)]);
+        });
+      });
+    }
+
+    function acceptHeroFiles(fileList, append) {
+      const arr = Array.from(fileList || []);
+      if (!arr.length) return;
+      heroFiles = append ? heroFiles.concat(arr) : arr;
+      renderHeroFiles();
+      toast('已接住 ' + heroFiles.length + ' 个文件，直接点操作或打字回车即可处理');
+      const cmd = $('heroCmdInput');
+      if (cmd) cmd.focus();
+    }
+
+    if ($('heroDrop')) {
+      const hd = $('heroDrop');
+      const fin = $('heroFileIn');
+      let appendMode = false;
+      $('heroPickBtn').addEventListener('click', (e) => { e.stopPropagation(); appendMode = false; fin.click(); });
+      $('heroEmpty').addEventListener('click', () => { appendMode = false; fin.click(); });
+      $('heroAddMoreBtn').addEventListener('click', (e) => { e.stopPropagation(); appendMode = true; fin.click(); });
+      $('heroClearBtn').addEventListener('click', (e) => { e.stopPropagation(); heroFiles = []; renderHeroFiles(); });
+      fin.addEventListener('change', () => {
+        if (fin.files && fin.files.length) acceptHeroFiles(fin.files, appendMode);
+        fin.value = '';
+      });
+      hd.addEventListener('dragover', (e) => { e.preventDefault(); hd.classList.add('dragover'); });
+      hd.addEventListener('dragleave', () => hd.classList.remove('dragover'));
+      hd.addEventListener('drop', (e) => {
+        e.preventDefault();
+        hd.classList.remove('dragover');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          acceptHeroFiles(e.dataTransfer.files, false);
+        }
+      });
+
+      // Whole-page drop convenience when browsing the catalog
+      document.addEventListener('dragover', (e) => { if (!activeToolId) e.preventDefault(); });
+      document.addEventListener('drop', (e) => {
+        if (!activeToolId && !hd.contains(e.target) && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          e.preventDefault();
+          acceptHeroFiles(e.dataTransfer.files, false);
+        }
+      });
+
+      const cmdInput = $('heroCmdInput');
+      cmdInput.addEventListener('input', () => {
+        if (!heroFiles.length) {
+          searchQuery = cmdInput.value || '';
+          if (searchQuery.trim() && activeCat !== 'all') { activeCat = 'all'; renderCatPills(); }
+          renderCatalog();
+        }
+      });
+
+      const runHeroCmd = () => {
+        const q = (cmdInput.value || '').trim();
+        const routed = routeHeroIntent(q, heroFiles);
+        if (routed) {
+          launchFromHero(routed);
+        } else if (q) {
+          searchQuery = q;
           activeCat = 'all';
           renderCatPills();
+          renderCatalog();
+          toast('已为你筛选相关工具，点击下方卡片即可使用');
+        } else {
+          toast('请先拖入文件，或输入你想处理的任务（如：转word、压缩PDF、证件照）');
         }
-        renderCatalog();
-      }
-    });
+      };
+      $('heroRunBtn').addEventListener('click', runHeroCmd);
+      cmdInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runHeroCmd(); } });
+    }
 
     $('openLicenseBtn').addEventListener('click', () => { $('licenseSheet').hidden = false; });
     $('closeLicenseBtn').addEventListener('click', () => { $('licenseSheet').hidden = true; });
@@ -485,6 +760,7 @@
     copyText,
     triggerDownload,
     ensureLibs,
+    consumePendingFiles,
     wireDropzone,
     loadImageFromFile,
     registerTool,

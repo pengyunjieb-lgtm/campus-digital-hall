@@ -168,6 +168,11 @@
     `;
     const el = (id) => stage.querySelector('#' + id);
     el('md_text').value = sample;
+    const preMd = C.consumePendingFiles && C.consumePendingFiles();
+    if (preMd && preMd[0]) {
+      el('md_fname').value = C.stripExt(preMd[0].name);
+      preMd[0].text().then((txt) => { el('md_text').value = txt; renderPreview(); }).catch(() => {});
+    }
 
     async function renderPreview() {
       await C.ensureLibs(['marked']);
