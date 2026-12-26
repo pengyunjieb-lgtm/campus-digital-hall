@@ -128,8 +128,174 @@ html, body {
   background: var(--accent-soft);
 }
 
-.back-btn[hidden], .nav-strip[hidden], .catalog-view[hidden], .workspace-view[hidden], [hidden] {
+.back-btn[hidden], .nav-strip[hidden], .hero-intake[hidden], .catalog-view[hidden], .workspace-view[hidden], [hidden] {
   display: none !important;
+}
+
+/* Homepage Universal File Intake + Command Super-Bar */
+.hero-intake {
+  background: linear-gradient(135deg, #ffffff 0%, #f0f6ff 100%);
+  border: 1.5px solid rgba(0, 102, 255, 0.24);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 18px rgba(0, 102, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hero-drop {
+  border: 1.5px dashed rgba(0, 102, 255, 0.38);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.86);
+  padding: 12px 14px;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.hero-drop.dragover {
+  border-color: var(--accent);
+  background: rgba(0, 102, 255, 0.09);
+  transform: scale(1.005);
+}
+
+.hero-drop-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.hero-ico {
+  font-size: 28px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.hero-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.hero-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.hero-sub {
+  font-size: 11.8px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.hero-drop-filled {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hero-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hero-file-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hero-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  border: 1px solid rgba(21, 122, 72, 0.22);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.hero-file-ops {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.hero-act-label {
+  font-size: 11.8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hero-act-btn {
+  border: 1px solid rgba(0, 102, 255, 0.3);
+  background: #ffffff;
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.hero-act-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.hero-act-btn.primary {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.hero-act-btn.primary:hover {
+  background: var(--accent-hover);
+}
+
+.hero-cmd-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.hero-cmd-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 13px;
+  border: 1px solid rgba(0, 102, 255, 0.24);
+  border-radius: 11px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.hero-cmd-row input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(0, 102, 255, 0.12);
+}
+
+@media (max-width: 600px) {
+  .hero-drop-empty {
+    flex-direction: column;
+    text-align: center;
+  }
 }
 
 .nav-strip {

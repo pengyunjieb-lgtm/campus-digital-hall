@@ -14,7 +14,7 @@
         <div class="brand-dot" aria-hidden="true"></div>
         <div class="brand-meta">
           <h1 id="headerTitle">校园数字生活大厅 · 开源工具箱</h1>
-          <p id="headerSub">6 大场景 · 27 项开源工具 · 浏览器本地执行不上传云端</p>
+          <p id="headerSub">6 大场景 · 27 项开源工具 · 桌面拖入一步直出 · 纯本地不上传云端</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -23,11 +23,35 @@
       </div>
     </header>
 
-    <section class="nav-strip" id="navStrip">
-      <div class="search-box">
-        <span class="search-ico" aria-hidden="true">⌕</span>
-        <input type="search" id="toolSearchInput" placeholder="搜索工具或痛点：如 证件照、压缩PDF、乱码、未交名单、AA分账、流程图…" autocomplete="off" />
+    <section class="hero-intake" id="heroIntake">
+      <div class="hero-drop" id="heroDrop">
+        <input type="file" id="heroFileIn" multiple hidden />
+        <div class="hero-drop-empty" id="heroEmpty">
+          <div class="hero-ico">📂</div>
+          <div class="hero-copy">
+            <div class="hero-title">把桌面文件直接拖到这里，直接说要求（一次拖入、绝不重复上传）</div>
+            <div class="hero-sub">支持 PDF / Word(.docx) / Markdown / 图片 / Excel·CSV / 音频 / 视频 · 100% 本地秒处理</div>
+          </div>
+          <button type="button" class="primary-btn" id="heroPickBtn">选择桌面文件</button>
+        </div>
+        <div class="hero-drop-filled" id="heroFilled" hidden>
+          <div class="hero-files-head">
+            <div class="hero-file-chips" id="heroFileChips"></div>
+            <div class="hero-file-ops">
+              <button type="button" class="mini-btn" id="heroAddMoreBtn">+ 继续添加</button>
+              <button type="button" class="mini-btn" id="heroClearBtn">清空</button>
+            </div>
+          </div>
+          <div class="hero-actions" id="heroActions"></div>
+        </div>
       </div>
+      <div class="hero-cmd-row">
+        <input type="text" id="heroCmdInput" placeholder="拖入文件后直接打字提要求，如“帮我转word”“压缩到5M”“蓝底一寸证件照”；也可直接搜任意工具…" autocomplete="off" />
+        <button type="button" class="primary-btn" id="heroRunBtn">立即处理</button>
+      </div>
+    </section>
+
+    <section class="nav-strip" id="navStrip">
       <div class="cat-pills" id="catPills" role="tablist" aria-label="工具分类"></div>
     </section>
 
